@@ -9,8 +9,8 @@ import { Card } from "@/components/ui/card";
 import { toast } from "@/lib/hooks/use-toast";
 import { useToggleDelete } from "@/lib/hooks/useToggleDelete";
 import { apiClient } from "@/services/api-client";
-import type { PartnersWithAccounts } from "@/services/partners";
-import { PartnerAccountsList } from "./partnerAccountsList";
+import type { PartnerAccountWithEntities, PartnersWithAccounts } from "@/services/partners";
+import { PartnerAccountsList, replaceEditedAccount } from "./partnerAccountsList";
 import { PartnerEditModal } from "./partnerEditModal";
 import { PartnerForm } from "./partnerForm";
 
@@ -146,12 +146,10 @@ export const PartnersTable = ({ entityId }: { entityId: number | null }) => {
     },
   });
 
-  const handleUpdateAccount = (partnerId: number, accId: number, bankAccount: string) => {
+  const handleUpdateAccount = (partnerId: number, previousId: number, updated: PartnerAccountWithEntities) => {
     mutatePartner(partnerId, (p) => ({
       ...p,
-      partner_account_number: p.partner_account_number.map((a) =>
-        a.id === accId ? { ...a, bank_account: bankAccount } : a,
-      ),
+      partner_account_number: replaceEditedAccount(p.partner_account_number, previousId, updated),
     }));
   };
 
@@ -266,7 +264,7 @@ export const PartnersTable = ({ entityId }: { entityId: number | null }) => {
                           entityId={entityId}
                           onSetDefault={(accId, checked) => handleSetDefault(p.id, accId, checked)}
                           onDelete={(accId) => handleDeleteAccount(accId, entityId!)}
-                          onUpdateAccount={(accId, bankAccount) => handleUpdateAccount(p.id, accId, bankAccount)}
+                          onUpdateAccount={(previousId, updated) => handleUpdateAccount(p.id, previousId, updated)}
                         />
                       </TableCell>
                     </TableRow>
@@ -285,6 +283,7 @@ export const PartnersTable = ({ entityId }: { entityId: number | null }) => {
           onOpenChange={(v) => !v && setEditTarget(null)}
           partner={editTarget}
           entityId={entityId}
+          onAccountUpdated={(previousId, updated) => handleUpdateAccount(editTarget.id, previousId, updated)}
           onSaved={reloadPartners}
         />
       )}

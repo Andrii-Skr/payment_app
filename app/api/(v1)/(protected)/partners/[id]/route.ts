@@ -3,6 +3,7 @@ import type { Session } from "next-auth";
 import { z } from "zod/v3";
 import { Roles } from "@/constants/roles";
 import { hasRole } from "@/lib/access/hasRole";
+import { partnerAccountDetails } from "@/prisma/partnerAccountDetails";
 import prisma from "@/prisma/prisma-client";
 import { apiRoute } from "@/utils/apiRoute";
 
@@ -61,33 +62,7 @@ const getHandler = async (req: NextRequest, _body: null, params: Params, user: S
               some: { entity_id: entityId },
             },
           },
-          include: {
-            entities: {
-              where: { entity_id: entityId },
-              select: {
-                entity_id: true,
-                partner_account_number_id: true,
-                is_visible: true,
-                is_default: true,
-                is_deleted: true,
-              },
-            },
-            _count: {
-              select: {
-                documents: {
-                  where: {
-                    is_deleted: false,
-                    spec_doc: {
-                      some: {
-                        is_deleted: false,
-                        is_paid: true,
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
+          include: partnerAccountDetails(entityId),
         },
         entities: {
           where: { entity_id: entityId },

@@ -204,7 +204,7 @@ export const updateAccount = async (data: {
 }): Promise<UpdateAccountResponse> => {
   try {
     const res = await axiosInstance.patch<UpdateAccountResponse>("/partners/account", data);
-    return res.data;
+    return { ...res.data, updated: mergeAccountRelation(res.data.updated, data.entity_id) };
   } catch (error: any) {
     console.error("Ошибка при обновлении счёта:", error);
     const message = error?.response?.data?.message;

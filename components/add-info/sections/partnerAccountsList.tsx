@@ -13,14 +13,14 @@ import { toast } from "@/lib/hooks/use-toast";
 import { bankAccountSchema } from "@/lib/validators/bankAccount";
 import { zodResolver } from "@/lib/validators/zodResolver";
 import { apiClient } from "@/services/api-client";
-import type { UpdateAccountError } from "@/services/partners";
+import type { PartnerAccountWithEntities, UpdateAccountError } from "@/services/partners";
 import type { AccountItem } from "@/store/accountListStore";
 
 type Props = {
   accounts: AccountItem[];
   onSetDefault: (id: number, checked: boolean) => Promise<void>;
   onDelete: (id: number, entityId: number) => Promise<void>;
-  onUpdateAccount: (id: number, bankAccount: string) => void;
+  onUpdateAccount: (previousId: number, updated: PartnerAccountWithEntities) => void;
   loadingId: number | null;
   showDeleted: boolean;
   showHidden: boolean;
@@ -32,6 +32,14 @@ const editSchema = z.object({
 });
 
 type EditForm = z.infer<typeof editSchema>;
+
+export function replaceEditedAccount<T extends AccountItem>(accounts: T[], previousId: number, updated: T): T[] {
+  const remaining = previousId === updated.id ? accounts : accounts.filter((account) => account.id !== previousId);
+  if (remaining.some((account) => account.id === updated.id)) {
+    return remaining.map((account) => (account.id === updated.id ? updated : account));
+  }
+  return [...remaining, updated];
+}
 
 export const PartnerAccountsList: React.FC<Props> = ({
   accounts,
@@ -66,21 +74,19 @@ export const PartnerAccountsList: React.FC<Props> = ({
     if (!editTarget) return;
     setEditLoading(true);
     try {
-      await apiClient.partners.updateAccount({
+      const { updated } = await apiClient.partners.updateAccount({
         partner_account_number_id: editTarget.id,
         entity_id: entityId,
         bank_account: vals.bank_account,
       });
-      onUpdateAccount(editTarget.id, vals.bank_account);
+      onUpdateAccount(editTarget.id, updated);
       toast.success(t("accountUpdated"));
       setEditTarget(null);
     } catch (error) {
       const message =
         (error as UpdateAccountError | undefined)?.code === "PAID_DOCUMENTS"
           ? t("accountHasPaidDocumentsError")
-          : error instanceof Error
-            ? error.message
-            : t("accountUpdateError");
+          : t("accountUpdateError");
       toast.error(message);
     } finally {
       setEditLoading(false);

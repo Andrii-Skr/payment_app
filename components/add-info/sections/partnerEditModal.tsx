@@ -7,10 +7,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { toast } from "@/lib/hooks/use-toast";
 import { useToggleDelete } from "@/lib/hooks/useToggleDelete";
 import { apiClient } from "@/services/api-client";
-import type { PartnersWithAccounts } from "@/services/partners";
+import type { PartnerAccountWithEntities, PartnersWithAccounts } from "@/services/partners";
 import type { AccountItem } from "@/store/accountListStore";
 import { AddPartnerAccountDialog } from "./addPartnerAccountDialog";
-import { PartnerAccountsList } from "./partnerAccountsList";
+import { PartnerAccountsList, replaceEditedAccount } from "./partnerAccountsList";
 import { PartnerForm } from "./partnerForm";
 
 const toAccountItem = (acc: any, entityId: number): AccountItem => {
@@ -28,12 +28,14 @@ export const PartnerEditModal = ({
   onOpenChange,
   partner,
   entityId,
+  onAccountUpdated,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   partner: PartnersWithAccounts;
   entityId: number;
+  onAccountUpdated: (previousId: number, updated: PartnerAccountWithEntities) => void;
   onSaved: () => void;
 }) => {
   const t = useTranslations("adminPartners");
@@ -70,8 +72,9 @@ export const PartnerEditModal = ({
     }
   };
 
-  const handleUpdateAccount = (accountId: number, bankAccount: string) => {
-    mutateAccounts((arr) => arr.map((a) => (a.id === accountId ? { ...a, bank_account: bankAccount } : a)));
+  const handleUpdateAccount = (previousId: number, updated: PartnerAccountWithEntities) => {
+    mutateAccounts((arr) => replaceEditedAccount(arr, previousId, updated));
+    onAccountUpdated(previousId, updated);
   };
 
   const handleAccountAdded = (account: AccountItem) => {

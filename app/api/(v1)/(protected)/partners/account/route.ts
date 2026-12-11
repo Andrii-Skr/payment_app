@@ -1,11 +1,13 @@
 // src/app/api/partners/account/route.ts
 
+import { Prisma } from "@prisma/client";
 import { type NextRequest, NextResponse } from "next/server";
 import type { Session } from "next-auth";
 import { z } from "zod/v3";
 import { Roles } from "@/constants/roles";
 import { hasRole } from "@/lib/access/hasRole";
 import { bankAccountSchema } from "@/lib/validators/bankAccount";
+import { partnerAccountDetails } from "@/prisma/partnerAccountDetails";
 import prisma from "@/prisma/prisma-client";
 import { apiRoute } from "@/utils/apiRoute";
 
@@ -205,28 +207,37 @@ export const POST = apiRoute<Body>(handler, {
   roles: [Roles.ADMIN, Roles.MANAGER],
 });
 
-const updateHandler = async (_req: NextRequest, body: UpdateBody) => {
-  const { partner_account_number_id, entity_id, bank_account } = body;
-
-  const account = await prisma.partner_account_number.findUnique({
+const editAccount = async (
+  tx: Prisma.TransactionClient,
+  { partner_account_number_id, entity_id, bank_account }: UpdateBody,
+  user: Session["user"],
+) => {
+  const include = partnerAccountDetails(entity_id);
+  const account = await tx.partner_account_number.findUnique({
     where: { id: partner_account_number_id },
-    select: { id: true, partner_id: true },
+    include,
   });
 
   if (!account) {
     return NextResponse.json({ success: false, message: "Счёт не найден" }, { status: 404 });
   }
 
-  const link = await prisma.partner_account_numbers_on_entities.findUnique({
-    where: {
-      entity_id_partner_account_number_id: {
-        entity_id,
-        partner_account_number_id,
+  if (!hasRole(user.role, Roles.ADMIN)) {
+    const hasAccess = await tx.user.count({
+      where: {
+        id: Number(user.id),
+        OR: [
+          { users_entities: { some: { entity_id } } },
+          { users_partners: { some: { entity_id, partner_id: account.partner_id } } },
+        ],
       },
-    },
-    select: { is_deleted: true },
-  });
+    });
+    if (!hasAccess) {
+      return NextResponse.json({ success: false, message: "Forbidden" }, { status: 403 });
+    }
+  }
 
+  const [link] = account.entities;
   if (!link) {
     return NextResponse.json({ success: false, message: "Счёт не найден у юрлица" }, { status: 404 });
   }
@@ -235,20 +246,7 @@ const updateHandler = async (_req: NextRequest, body: UpdateBody) => {
     return NextResponse.json({ success: false, message: "Счёт удалён" }, { status: 409 });
   }
 
-  const docsCount = await prisma.documents.count({
-    where: {
-      partner_account_number_id,
-      is_deleted: false,
-      spec_doc: {
-        some: {
-          is_deleted: false,
-          is_paid: true,
-        },
-      },
-    },
-  });
-
-  if (docsCount > 0) {
+  if (account._count.documents > 0) {
     return NextResponse.json(
       {
         success: false,
@@ -259,25 +257,71 @@ const updateHandler = async (_req: NextRequest, body: UpdateBody) => {
     );
   }
 
-  const duplicate = await prisma.partner_account_number.findFirst({
+  const existing = await tx.partner_account_number.findFirst({
     where: {
       partner_id: account.partner_id,
       bank_account,
       NOT: { id: partner_account_number_id },
     },
-    select: { id: true },
+    select: { id: true, entities: { where: { entity_id } } },
   });
 
-  if (duplicate) {
-    return NextResponse.json({ success: false, message: "Счёт уже существует у контрагента" }, { status: 409 });
+  if (!existing) {
+    const updated = await tx.partner_account_number.update({
+      where: { id: partner_account_number_id },
+      data: { bank_account },
+      include,
+    });
+    return NextResponse.json({ success: true, updated });
   }
 
-  const updated = await prisma.partner_account_number.update({
-    where: { id: partner_account_number_id },
-    data: { bank_account },
+  const existingLink = existing.entities.find((relation) => !relation.is_deleted);
+  const flags = {
+    is_default: link.is_default || !!existingLink?.is_default,
+    is_visible: link.is_visible || !!existingLink?.is_visible,
+    is_deleted: false,
+  };
+  const targetLink = { entity_id, partner_account_number_id: existing.id };
+  await tx.partner_account_numbers_on_entities.upsert({
+    where: { entity_id_partner_account_number_id: targetLink },
+    create: { ...targetLink, ...flags },
+    update: flags,
   });
 
+  const where = { entity_id, partner_id: account.partner_id, partner_account_number_id, is_deleted: false };
+  const data = { partner_account_number_id: existing.id };
+  await tx.documents.updateMany({ where, data });
+  await tx.template.updateMany({ where, data });
+  await tx.partner_account_numbers_on_entities.delete({
+    where: { entity_id_partner_account_number_id: { entity_id, partner_account_number_id } },
+  });
+
+  const updated = await tx.partner_account_number.findUniqueOrThrow({ where: { id: existing.id }, include });
   return NextResponse.json({ success: true, updated });
+};
+
+const updateHandler = async (
+  _req: NextRequest,
+  body: UpdateBody,
+  _params: Record<string, never>,
+  user: Session["user"] | null,
+) => {
+  if (!user) return NextResponse.json({ success: false, message: "Unauthorized" }, { status: 401 });
+
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await prisma.$transaction((tx) => editAccount(tx, body, user), { isolationLevel: "Serializable" });
+    } catch (error) {
+      // Another edit or add can change which account owns this IBAN.
+      if (
+        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
+        !["P2034", "P2002"].includes(error.code) ||
+        attempt >= 3
+      ) {
+        throw error;
+      }
+    }
+  }
 };
 
 export const PATCH = apiRoute<UpdateBody>(updateHandler, {
